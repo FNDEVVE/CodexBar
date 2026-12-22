@@ -58,12 +58,12 @@ With an API key, each refresh makes one read-only bearer-authenticated request. 
 GET https://cloud.stencil.so/v1/usage
 ```
 
-- `windows.rolling5h` and `windows.weekly7d` provide the used fraction and reset time. A window without a reset time
-  shows its percentage without a countdown.
+- `windows.rolling5h` and `windows.weekly7d` provide the used fraction and reset time. A window with
+  usage but no reset time shows its percentage without a countdown.
 - The endpoint can report an active window as 0% with no reset time for hours, then restore it. CodexBar keeps the
   last reading until its reset time passes, the plan changes or the reset credit count drops. The readings are stored
-  per workspace ID in `plugin-storage/omppass.json` beside the CodexBar config file and contain no keys. A false 0%
-  cannot be detected before the first real reading.
+  per workspace ID in `plugin-storage/omppass.json` beside the CodexBar config file and contain no keys. Without an
+  earlier reading, such a window is shown as unavailable instead of 0%.
 - `plan.name` is shown as the plan, and `plan.periodEnd` as the renewal date while the plan is active.
 - `resets.available` is shown as **Limit Reset Credits**. CodexBar never spends one.
 

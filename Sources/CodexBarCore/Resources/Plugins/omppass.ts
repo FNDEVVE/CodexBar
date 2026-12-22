@@ -90,37 +90,43 @@ defineProvider({
     const resets = typeof available === "number" && Number.isSafeInteger(available) && available > 0 ? available : 0;
 
     // Cloud can report an active window as 0 with no reset time for hours, then restore it. Only its reset time or a
-    // spent reset credit really clears a window, so the last reading is kept until one of those happens.
+    // spent reset credit really clears a window: until then keep the last reading, and without one the zero is unknown.
     type Reading = { usedFraction: number; resetsAt: number };
     const workspace = typeof body.workspaceId === "string" ? body.workspaceId : undefined;
-    let kept: Record<string, Reading> = {};
-    const readings: Record<string, Reading> = {};
+    let last: { plan: unknown; resets: number; windows: Record<string, Reading> } | null = null;
     try {
       const saved = workspace && ctx.storage.get(workspace);
-      const last = saved ? JSON.parse(saved) : null;
-      if (last && last.plan === plan.name && resets >= last.resets) kept = last.windows;
+      last = saved ? JSON.parse(saved) : null;
     } catch (error) {
       void error; // Storage is best effort: it must not fail a valid response.
     }
+    const readings: Record<string, Reading> = {};
+    const unknown: CodexBarNamedRateWindow[] = [];
 
     const windows = object(body.windows ?? {});
-    const rateWindow = (name: string, windowMinutes: number): CodexBarRateWindow | undefined => {
+    const rateWindow = (name: string, title: string, windowMinutes: number): CodexBarRateWindow | undefined => {
       const value = windows[name];
       if (value === undefined || value === null) return undefined;
       const { usedFraction, resetsAt } = object(value);
       if (typeof usedFraction !== "number" || !Number.isFinite(usedFraction) || usedFraction < 0) return fail();
       let reset = date(resetsAt);
       let used = usedFraction;
-      const reading = kept[name];
-      if (!reset && used === 0 && reading && reading.resetsAt > ctx.date.now().getTime()) {
-        used = reading.usedFraction;
-        reset = new Date(reading.resetsAt);
+      if (!reset && used === 0) {
+        const reading = last?.plan === plan.name ? last?.windows[name] : undefined;
+        if (!last || !reading) {
+          unknown.push({ id: name, title, usageKnown: false, usedPercent: 0, windowMinutes });
+          return undefined;
+        }
+        if (resets >= last.resets && reading.resetsAt > ctx.date.now().getTime()) {
+          used = reading.usedFraction;
+          reset = new Date(reading.resetsAt);
+        }
       }
-      if (reset) readings[name] = { usedFraction: used, resetsAt: reset.getTime() };
+      readings[name] = { usedFraction: used, resetsAt: reset ? reset.getTime() : 0 };
       return { usedPercent: used * 100, windowMinutes, resetsAt: reset };
     };
-    const primary = rateWindow("rolling5h", 5 * 60);
-    const secondary = rateWindow("weekly7d", 7 * 24 * 60);
+    const primary = rateWindow("rolling5h", "5-hour", 5 * 60);
+    const secondary = rateWindow("weekly7d", "Weekly", 7 * 24 * 60);
     try {
       if (workspace && Object.keys(readings).length > 0) {
         ctx.storage.set(workspace, JSON.stringify({ plan: plan.name, resets, windows: readings }));
@@ -131,11 +137,12 @@ defineProvider({
       void error;
     }
     // Unmetered accounts may omit both windows.
-    if (!primary && !secondary && plan.exempt !== true) return fail();
+    if (!primary && !secondary && unknown.length === 0 && plan.exempt !== true) return fail();
 
     return {
       primary,
       secondary,
+      extraWindows: unknown,
       identity: { loginMethod: typeof plan.name === "string" ? plan.name : "OMP Pass" },
       subscriptionRenewsAt: plan.status === "active" ? date(plan.periodEnd) : undefined,
       details:

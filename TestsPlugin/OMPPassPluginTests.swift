@@ -33,7 +33,7 @@ struct OMPPassPluginTests {
     }
 
     @Test(arguments: BundledPluginTestSupport.engines)
-    func `zero without a reset is shown when there is no earlier reading`(
+    func `zero without a reset is unknown when there is no earlier reading`(
         engine: ProviderPluginEngineKind) async throws
     {
         let usage = try await Self.fetch(engine, body: #"""
@@ -46,10 +46,10 @@ struct OMPPassPluginTests {
           "resets": {"available":0}
         }
         """#)
-        #expect(usage.primary?.usedPercent == 0)
-        #expect(usage.primary?.resetsAt == nil)
-        #expect(usage.secondary?.usedPercent == 0)
-        #expect(usage.secondary?.resetsAt == nil)
+        #expect(usage.primary == nil)
+        #expect(usage.secondary == nil)
+        #expect(usage.extraRateWindows?.map(\.title) == ["5-hour", "Weekly"])
+        #expect(usage.extraRateWindows?.allSatisfy { !$0.usageKnown } == true)
         #expect(usage.subscriptionRenewsAt == nil)
         #expect(usage.detailRow(label: "Limit Reset Credits") == nil)
     }
@@ -87,7 +87,8 @@ struct OMPPassPluginTests {
         // Another account never inherits the reading.
         let other = Self.weekly(used: "0", resetsAt: "null", credits: 1, workspace: "wrk_other")
         let accounts = try await Self.fetchAll(engine, [(exhausted, before), (other, before)])
-        #expect(accounts.map(\.secondary?.usedPercent) == [100, 0])
+        #expect(accounts.map(\.secondary?.usedPercent) == [100, nil])
+        #expect(accounts[1].extraRateWindows?.first?.usageKnown == false)
     }
 
     @Test(arguments: BundledPluginTestSupport.engines)
