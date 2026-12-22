@@ -110,7 +110,8 @@ as credits, without inferred quota windows or dollar conversions.
 It displays the total balance without inferring a quota or reset.
 
 [OMP Pass](omppass.md) reads rolling five-hour and weekly limits, plan renewal and reset credits with one fixed-origin
-bearer request. Each saved account sends only its own key, and reset credits are never spent.
+bearer request. Each saved account sends only its own key, and reset credits are never spent. `persistent-storage` holds the last
+reading per workspace, so a false zero from the endpoint does not replace it.
 
 [TrustedRouter](trustedrouter.md) reads the current API key's microdollar limit and spend with one fixed-origin
 bearer request. Remaining is the API's reservation-aware amount, without inferred reset dates.

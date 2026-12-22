@@ -7,8 +7,119 @@ import Testing
 import FoundationNetworking
 #endif
 
+/// Answers each account's requests like Stencil Cloud and records whether requests overlapped.
+private actor OMPPassServer {
+    var usedFraction = "1.0158"
+    var resetsAt = "null"
+    var credits = 1
+    private var active = 0
+    private(set) var maximumActive = 0
+
+    func reply(usedFraction: String, resetsAt: String, credits: Int) {
+        self.usedFraction = usedFraction
+        self.resetsAt = resetsAt
+        self.credits = credits
+    }
+
+    func body(authorization: String?) async throws -> Data {
+        self.active += 1
+        self.maximumActive = max(self.maximumActive, self.active)
+        try await Task.sleep(for: .milliseconds(20))
+        self.active -= 1
+        let workspace = authorization == "Bearer omp-work" ? "wrk_work" : "wrk_personal"
+        return Data((#"{"workspaceId":"\#(workspace)","plan":{"status":"active","name":"Core"},"#
+                + #""windows":{"weekly7d":{"usedFraction":\#(self.usedFraction),"resetsAt":\#(self.resetsAt)}},"#
+                + #""resets":{"available":\#(self.credits)}}"#).utf8)
+    }
+}
+
+/// Runs the bundled plugin in a new runtime per fetch, with storage outside the real config directory.
+private struct OMPPassStoredStrategy: ProviderFetchStrategy {
+    let server: OMPPassServer
+    let storage: URL
+    let id = "omppass-storage-test"
+    let kind = ProviderFetchKind.apiToken
+
+    func isAvailable(_: ProviderFetchContext) async -> Bool {
+        true
+    }
+
+    func fetch(_ context: ProviderFetchContext) async throws -> ProviderFetchResult {
+        let bundle = try #require(CodexBarCoreResources.bundle)
+        let url = try #require(bundle.url(forResource: "omppass", withExtension: "js"))
+        let server = self.server
+        let runtime = try ProviderPluginRuntime(
+            source: String(contentsOf: url, encoding: .utf8),
+            resourceBundle: bundle,
+            transport: ProviderHTTPTransportHandler { request in
+                let url = try #require(request.url)
+                let response = try #require(HTTPURLResponse(
+                    url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
+                return try await (
+                    server.body(authorization: request.value(forHTTPHeaderField: "Authorization")), response)
+            },
+            storageDirectory: self.storage)
+        let key = try #require(context.env["STENCIL_API_KEY"])
+        return try await self.makeResult(
+            usage: runtime.fetchUsage(secrets: ["STENCIL_API_KEY": key]), sourceLabel: "api")
+    }
+
+    func shouldFallback(on _: any Error, context _: ProviderFetchContext) -> Bool {
+        false
+    }
+}
+
 @MainActor
 struct OMPPassProviderTests {
+    @Test
+    func `app refreshes keep both accounts' limits through false zeros until a credit is spent`() async throws {
+        let storage = FileManager.default.temporaryDirectory.appendingPathComponent("omppass-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: storage) }
+        let settings = testSettingsStore(
+            suiteName: "OMPPassProviderTests-refresh-\(UUID().uuidString)",
+            userDefaults: InMemoryUserDefaults(),
+            tokenAccountStore: InMemoryTokenAccountStore())
+        settings.addTokenAccount(provider: .omppass, label: "Personal", token: "omp-personal")
+        settings.addTokenAccount(provider: .omppass, label: "Work", token: "omp-work")
+        let store = UsageStore(
+            fetcher: UsageFetcher(environment: [:]),
+            browserDetection: BrowserDetection(cacheTTL: 0),
+            settings: settings,
+            startupBehavior: .testing,
+            environmentBase: [:])
+        let server = OMPPassServer()
+        let base = try #require(store.providerSpecs[.omppass])
+        store.providerSpecs[.omppass] = ProviderSpec(
+            style: base.style,
+            isEnabled: { true },
+            descriptor: ProviderDescriptor(
+                id: .omppass,
+                metadata: base.descriptor.metadata,
+                branding: base.descriptor.branding,
+                tokenCost: base.descriptor.tokenCost,
+                fetchPlan: ProviderFetchPlan(
+                    sourceModes: [.auto, .api],
+                    pipeline: ProviderFetchPipeline { _ in
+                        [OMPPassStoredStrategy(server: server, storage: storage)]
+                    }),
+                cli: base.descriptor.cli),
+            makeFetchContext: base.makeFetchContext)
+
+        func refresh(usedFraction: String, resetsAt: String, credits: Int) async throws -> [Double?] {
+            await server.reply(usedFraction: usedFraction, resetsAt: resetsAt, credits: credits)
+            await store.refreshTokenAccounts(
+                provider: .omppass, accounts: settings.tokenAccounts(for: .omppass))
+            let snapshots = try #require(store.accountSnapshots[.omppass])
+            return snapshots.map { $0.snapshot?.secondary?.usedPercent }
+        }
+        let reset = String(Int(Date().timeIntervalSince1970) + 3 * 86400)
+        #expect(try await refresh(usedFraction: "1.0158", resetsAt: reset, credits: 1) == [100, 100])
+        #expect(try await refresh(usedFraction: "0", resetsAt: "null", credits: 1) == [100, 100])
+        #expect(try await refresh(usedFraction: "0", resetsAt: "null", credits: 2) == [100, 100])
+        #expect(try await refresh(usedFraction: "0", resetsAt: "null", credits: 1) == [0, 0])
+        #expect(await server.maximumActive == 1)
+    }
+
     @Test
     func `OMP Pass is opt in and stores its key in the shared API key field`() throws {
         let descriptor = OMPPassProviderDescriptor.descriptor

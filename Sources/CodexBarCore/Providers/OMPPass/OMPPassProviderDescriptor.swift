@@ -27,7 +27,9 @@ public enum OMPPassProviderDescriptor {
             placeholder: "Paste API key…",
             injection: .environment(key: "STENCIL_API_KEY"),
             requiresManualCookieSource: false,
-            cookieName: nil),
+            cookieName: nil,
+            // One account at a time: plugin storage rejects overlapping access instead of waiting.
+            minimumDelayBetweenAccountRefreshes: .zero),
         presentation: ProviderUsagePresentation(primaryBindingQuotaLanes: [.secondary]),
         aliases: ["omp-pass", "stencil"],
         scriptSettings: { _ in

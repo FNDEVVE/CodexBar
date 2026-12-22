@@ -7,7 +7,7 @@ defineProvider({
     { key: "STENCIL_API_KEY", title: "API key", type: "secure" },
     { key: "MESSAGES", title: "OMP Pass", type: "plain" },
   ],
-  capabilities: ["http-status"],
+  capabilities: ["http-status", "persistent-storage"],
   async fetchUsage(ctx) {
     const messages: Record<string, string> = JSON.parse(ctx.settings.get("MESSAGES") || "{}");
     const message = (key: string): string => messages[key] || key;
@@ -47,33 +47,48 @@ defineProvider({
 
     const available = object(body.resets ?? {}).available;
     const resets = typeof available === "number" && Number.isSafeInteger(available) && available > 0 ? available : 0;
+
+    // Cloud can report an active window as 0 with no reset time for hours, then restore it. Only its reset time or a
+    // spent reset credit really clears a window, so the last reading is kept until one of those happens.
+    type Reading = { usedFraction: number; resetsAt: number };
+    const workspace = typeof body.workspaceId === "string" ? body.workspaceId : undefined;
+    let kept: Record<string, Reading> = {};
+    const readings: Record<string, Reading> = {};
+    try {
+      const saved = workspace && ctx.storage.get(workspace);
+      const last = saved ? JSON.parse(saved) : null;
+      if (last && last.plan === plan.name && resets >= last.resets) kept = last.windows;
+    } catch (error) {
+      void error; // Storage is best effort: it must not fail a valid response.
+    }
+
     const windows = object(body.windows ?? {});
     const rateWindow = (name: string, windowMinutes: number): CodexBarRateWindow | undefined => {
       const value = windows[name];
       if (value === undefined || value === null) return undefined;
       const { usedFraction, resetsAt } = object(value);
       if (typeof usedFraction !== "number" || !Number.isFinite(usedFraction) || usedFraction < 0) return fail();
-      const current = { usedPercent: usedFraction * 100, windowMinutes, resetsAt: date(resetsAt) };
-      if (typeof body.workspaceId !== "string") return current;
-
-      // Cloud can report an active window as 0 with no reset time for hours, then restore it. Only its reset time
-      // or a spent reset credit really clears a window, so keep the last reading until one of those happens.
-      const key = JSON.stringify([body.workspaceId, plan.name, name]);
-      if (current.resetsAt) {
-        ctx.cache.set(key, { usedPercent: current.usedPercent, resetsAt, resets }, 86400);
-        return current;
+      let reset = date(resetsAt);
+      let used = usedFraction;
+      const reading = kept[name];
+      if (!reset && used === 0 && reading && reading.resetsAt > ctx.date.now().getTime()) {
+        used = reading.usedFraction;
+        reset = new Date(reading.resetsAt);
       }
-      const last = ctx.cache.get<{ usedPercent: number; resetsAt: number; resets: number }>(key);
-      if (!last || usedFraction > 0) return current;
-      if (resets < last.resets || last.resetsAt * 1000 <= ctx.date.now().getTime()) {
-        ctx.cache.set(key, null, 1);
-        return current;
-      }
-      ctx.cache.set(key, last, 86400);
-      return { usedPercent: last.usedPercent, windowMinutes, resetsAt: date(last.resetsAt) };
+      if (reset) readings[name] = { usedFraction: used, resetsAt: reset.getTime() };
+      return { usedPercent: used * 100, windowMinutes, resetsAt: reset };
     };
     const primary = rateWindow("rolling5h", 5 * 60);
     const secondary = rateWindow("weekly7d", 7 * 24 * 60);
+    try {
+      if (workspace && Object.keys(readings).length > 0) {
+        ctx.storage.set(workspace, JSON.stringify({ plan: plan.name, resets, windows: readings }));
+      } else if (workspace) {
+        ctx.storage.remove(workspace);
+      }
+    } catch (error) {
+      void error;
+    }
     // Unmetered accounts may omit both windows.
     if (!primary && !secondary && plan.exempt !== true) return fail();
 

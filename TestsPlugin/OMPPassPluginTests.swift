@@ -78,10 +78,50 @@ struct OMPPassPluginTests {
         ])
         #expect(spent.map(\.secondary?.usedPercent) == [100, 0, 0])
 
+        // A credit granted while the reading is held moves the baseline, so spending it still clears the window.
+        let granted = try await Self.fetchAll(engine, [
+            (exhausted, before), (Self.weekly(used: "0", resetsAt: "null", credits: 2), before), (zero, before),
+        ])
+        #expect(granted.map(\.secondary?.usedPercent) == [100, 100, 0])
+
         // Another account never inherits the reading.
         let other = Self.weekly(used: "0", resetsAt: "null", credits: 1, workspace: "wrk_other")
         let accounts = try await Self.fetchAll(engine, [(exhausted, before), (other, before)])
         #expect(accounts.map(\.secondary?.usedPercent) == [100, 0])
+    }
+
+    @Test(arguments: BundledPluginTestSupport.engines)
+    func `each account keeps its reading across runtimes and restarts`(
+        engine: ProviderPluginEngineKind) async throws
+    {
+        let directory = Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+
+        // Every call uses a new runtime.
+        func percent(_ workspace: String, used: String, resetsAt: String) async throws -> Double? {
+            let body = Self.weekly(used: used, resetsAt: resetsAt, credits: 1, workspace: workspace)
+            return try await Self.fetchAll(engine, [(body, now)], storage: directory)[0].secondary?.usedPercent
+        }
+        #expect(try await percent("wrk_1", used: "1", resetsAt: "1800300000") == 100)
+        #expect(try await percent("wrk_2", used: "0.25", resetsAt: "1800300000") == 25)
+        #expect(try await percent("wrk_1", used: "0", resetsAt: "null") == 100)
+        #expect(try await percent("wrk_2", used: "0", resetsAt: "null") == 25)
+
+        // Overlapping access would make storage unavailable, so accounts refresh one at a time.
+        let support = OMPPassProviderDescriptor.descriptor.credentials?.tokenAccountSupport
+        #expect(support?.minimumDelayBetweenAccountRefreshes == .zero)
+    }
+
+    @Test(arguments: BundledPluginTestSupport.engines)
+    func `unusable storage does not fail a valid response`(engine: ProviderPluginEngineKind) async throws {
+        let file = Self.temporaryDirectory()
+        try Data().write(to: file)
+        defer { try? FileManager.default.removeItem(at: file) }
+        let body = Self.weekly(used: "0.25", resetsAt: "1800300000", credits: 0)
+        let usage = try await Self.fetchAll(
+            engine, [(body, Date(timeIntervalSince1970: 1_800_000_000))], storage: file)
+        #expect(usage[0].secondary?.usedPercent == 25)
     }
 
     @Test(arguments: BundledPluginTestSupport.engines)
@@ -170,8 +210,11 @@ struct OMPPassPluginTests {
     /// Fetches each body in turn through one runtime, as repeated refreshes do.
     private static func fetchAll(
         _ engine: ProviderPluginEngineKind,
-        _ steps: [(body: String, now: Date)]) async throws -> [UsageSnapshot]
+        _ steps: [(body: String, now: Date)],
+        storage: URL? = nil) async throws -> [UsageSnapshot]
     {
+        let directory = storage ?? Self.temporaryDirectory()
+        defer { if storage == nil { try? FileManager.default.removeItem(at: directory) } }
         let bodies = BodyQueue(steps.map(\.body))
         let runtime = try BundledPluginTestSupport.runtime(
             "omppass", engine: engine, transport: ProviderHTTPTransportHandler { request in
@@ -179,13 +222,17 @@ struct OMPPassPluginTests {
                 let response = try #require(HTTPURLResponse(
                     url: url, statusCode: 200, httpVersion: nil, headerFields: nil))
                 return await (Data(bodies.next().utf8), response)
-            })
+            }, storageDirectory: directory)
         var snapshots: [UsageSnapshot] = []
         for step in steps {
             try await snapshots.append(runtime.fetchUsage(
                 secrets: ["STENCIL_API_KEY": "omp-fixture"], now: step.now))
         }
         return snapshots
+    }
+
+    private static func temporaryDirectory() -> URL {
+        FileManager.default.temporaryDirectory.appendingPathComponent("omppass-\(UUID().uuidString)")
     }
 
     private actor BodyQueue {
@@ -199,6 +246,8 @@ struct OMPPassPluginTests {
         body: String,
         status: Int = 200) async throws -> UsageSnapshot
     {
+        let directory = Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
         let runtime = try BundledPluginTestSupport.runtime(
             "omppass", engine: engine, transport: ProviderHTTPTransportHandler { request in
                 #expect(request.url?.absoluteString == "https://cloud.stencil.so/v1/usage")
@@ -208,7 +257,7 @@ struct OMPPassPluginTests {
                 let response = try #require(HTTPURLResponse(
                     url: url, statusCode: status, httpVersion: nil, headerFields: nil))
                 return (Data(body.utf8), response)
-            })
+            }, storageDirectory: directory)
         return try await runtime.fetchUsage(secrets: ["STENCIL_API_KEY": "omp-fixture"])
     }
 }
