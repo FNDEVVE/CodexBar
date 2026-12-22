@@ -202,7 +202,7 @@ Additional providers, generated from each provider's documentation:
 | [Meshy](meshy.md) | API key for available account or shared team credits from the official balance endpoint. |
 | [Higgsfield](higgsfield.md) | Higgsfield CLI session for the selected workspace’s remaining credits and plan. |
 | [Google AI Ultra](googleaiultra.md) | Shared monthly coding-agent allowance and reset from the signed-in Hermes Agent CLI. |
-| [OMP Pass](omppass.md) | API key for the pass's five-hour and weekly limits, plan renewal, and limit reset credits. |
+| [OMP Pass](omppass.md) | Signed-in omp CLI, or API keys for one or more accounts, for five-hour and weekly limits and limit reset credits. |
 
 <!-- End generated provider additions -->
 

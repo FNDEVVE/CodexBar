@@ -2608,6 +2608,7 @@
 "OMP Pass returned an unrecognized response. Update CodexBar and try again." = "OMP Pass پاسخی ناشناخته برگرداند. CodexBar را به‌روز کنید و دوباره امتحان کنید.";
 "Store multiple OMP Pass API keys." = "چندین کلید OMP Pass API را ذخیره کنید.";
 "No active OMP Pass on this account." = "هیچ OMP Pass فعالی در این حساب وجود ندارد.";
+"Add an API key, or sign in to Stencil in omp." = "یک کلید API اضافه کنید یا در omp وارد Stencil شوید.";
 
 /* Provider setup guidance. */
 "Authorize GitHub's device code to save a Copilot token account." = "کد دستگاه GitHub را تأیید کنید تا حساب توکن Copilot ذخیره شود.";

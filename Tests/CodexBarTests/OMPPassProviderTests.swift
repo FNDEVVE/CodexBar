@@ -142,18 +142,64 @@ struct OMPPassProviderTests {
     }
 
     @Test
-    func `saved accounts alone make the provider available`() throws {
-        let fixture = try ProviderSettingsDescriptorTests().makeSettingsFixture(suite: "OMPPassProviderTests-accounts")
-        let settings = fixture.settings
-        let implementation = try #require(ProviderCatalog.implementation(for: .omppass))
-        let context = ProviderAvailabilityContext(provider: .omppass, settings: settings, environment: [:])
-        #expect(!implementation.isAvailable(context: context))
+    func `omp is used only without a key or when selected`() async {
+        let pipeline = OMPPassProviderDescriptor.descriptor.fetchPlan.pipeline
+        func strategies(_ mode: ProviderSourceMode, key: String?) async -> [String] {
+            await pipeline.resolveStrategies(ProviderCutoverTestSupport.context(
+                environment: key.map { ["STENCIL_API_KEY": $0] } ?? [:], sourceMode: mode)).map(\.id)
+        }
+        #expect(await strategies(.auto, key: nil) == ["omppass.cli"])
+        #expect(await strategies(.auto, key: "omp-fixture") == ["omppass.js"])
+        #expect(await strategies(.cli, key: "omp-fixture") == ["omppass.cli"])
+        #expect(await strategies(.api, key: nil) == ["omppass.js"])
+    }
 
-        settings.addTokenAccount(provider: .omppass, label: "Personal", token: "omp-personal")
-        settings.addTokenAccount(provider: .omppass, label: "Work", token: "omp-work")
+    @Test
+    func `omp runs without prompts and failures give safe guidance`() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent("omppass-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: home) }
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: true)
+        let context = ProviderCutoverTestSupport.context(environment: ["HOME": home.path, "PATH": home.path])
+        let strategy = try OMPPassCLIFetchStrategy(makeRuntime: { [source = Self.pluginSource()] in
+            try ProviderPluginRuntime(
+                source: source,
+                resourceBundle: CodexBarCoreResources.bundle,
+                storageDirectory: home.appendingPathComponent("storage"))
+        })
+        await #expect {
+            try await strategy.fetch(context)
+        } throws: { error in
+            (error as? ProviderFetchClassifiedError)?.message == OMPPassProviderDescriptor.setupMessage
+        }
 
-        #expect(settings.tokenAccounts(for: .omppass).map(\.label) == ["Personal", "Work"])
-        #expect(implementation.isAvailable(context: context))
+        func install(_ body: String) throws {
+            try #require(FileManager.default.createFile(
+                atPath: home.appendingPathComponent("omp").path,
+                contents: Data("#!/bin/sh\n\(body)\n".utf8),
+                attributes: [.posixPermissions: 0o700]))
+        }
+        try install(#"""
+        [ "$*" = "usage --provider stencil --json --no-extensions" ] || exit 2
+        echo '{"reports":[{"provider":"stencil","metadata":{"planStatus":"active","subscriptionPlan":"Core"},'
+        echo '"limits":[{"id":"stencil:7d","window":{},"amount":{"usedFraction":0.25}}]}]}'
+        """#)
+        let result = try await strategy.fetch(context)
+        #expect(result.sourceLabel == "omp")
+        #expect(result.usage.secondary?.usedPercent == 25)
+
+        try install("echo private-marker >&2; exit 1")
+        await #expect {
+            try await strategy.fetch(context)
+        } throws: { error in
+            (error as? ProviderFetchClassifiedError)?.kind == .providerUnavailable &&
+                !error.localizedDescription.contains("private-marker")
+        }
+    }
+
+    private static func pluginSource() throws -> String {
+        let bundle = try #require(CodexBarCoreResources.bundle)
+        let url = try #require(bundle.url(forResource: "omppass", withExtension: "js"))
+        return try String(contentsOf: url, encoding: .utf8)
     }
 
     @Test

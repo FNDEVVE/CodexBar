@@ -45,7 +45,8 @@ struct GoogleAIUltraCLIFetchStrategy: ProviderFetchStrategy {
         let data: Data
         do {
             data = try await CLIUsageCommand.run(
-                binary: Self.hermes(in: context.env),
+                binary: CLIUsageCommand.resolve(
+                    name: "hermes", overrideKey: "HERMES_CLI_PATH", environment: context.env),
                 arguments: ["usage", "--provider", "google-ai-ultra", "--json"],
                 environment: context.env,
                 label: "hermes-usage")
@@ -66,29 +67,6 @@ struct GoogleAIUltraCLIFetchStrategy: ProviderFetchStrategy {
         }
         let usage = try Self.parse(data)
         return self.makeResult(usage: usage, sourceLabel: "Hermes CLI", observedAt: usage.updatedAt)
-    }
-
-    private static func hermes(in environment: [String: String]) -> String? {
-        let home = environment["HOME"] ?? NSHomeDirectory()
-        if TestProcessSafety.isRunning || environment[ProviderSessionStoreFile.isolationEnvironmentKey] == "1" {
-            // Tests must never discover an installed Hermes through the ambient login shell.
-            guard home != NSHomeDirectory(), home.hasPrefix("/"), home != "/" else { return nil }
-            let paths = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
-            return BinaryLocator.find(
-                "hermes",
-                in: paths.filter { $0 == home || $0.hasPrefix(home + "/") },
-                fileManager: .default)
-        }
-        return BinaryLocator.resolveBinary(
-            name: "hermes",
-            overrideKey: "HERMES_CLI_PATH",
-            env: environment,
-            loginPATH: LoginShellPathCache.shared.current,
-            commandV: ShellCommandLocator.commandV,
-            aliasResolver: ShellCommandLocator.resolveAlias,
-            wellKnownPaths: ["\(home)/.local/bin/hermes", "/opt/homebrew/bin/hermes", "/usr/local/bin/hermes"],
-            fileManager: .default,
-            home: home)
     }
 
     private static let signedOut = ProviderFetchClassifiedError(

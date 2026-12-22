@@ -1,7 +1,9 @@
 import Foundation
 
 public enum OMPPassProviderDescriptor {
+    static let setupMessage = "Add an API key, or sign in to Stencil in omp."
     static let diagnosticMessages = [
+        Self.setupMessage,
         "Check your API key in Settings.",
         "No active OMP Pass on this account.",
         "OMP Pass is rate limiting requests. Try again later.",
@@ -9,7 +11,18 @@ public enum OMPPassProviderDescriptor {
         "OMP Pass returned an unrecognized response. Update CodexBar and try again.",
     ]
 
-    public static let descriptor = Self.spec.makeDescriptor()
+    public static let descriptor = Self.spec.makeDescriptor(
+        fetchPlan: ProviderFetchPlan(
+            sourceModes: [.auto, .api, .cli],
+            pipeline: ProviderFetchPipeline(resolveStrategies: { context in
+                // A saved account or key selects its own pass, so it never falls back to the omp login.
+                switch context.sourceMode {
+                case .cli where context.selectedTokenAccountID == nil: [OMPPassCLIFetchStrategy()]
+                case .auto where Self.spec.apiKey(environment: context.env) == nil: [OMPPassCLIFetchStrategy()]
+                default: [Self.apiStrategy]
+                }
+            })))
+    private static let apiStrategy = Self.spec.makeStrategy()
     public static let spec = PluginProviderSpec(
         id: .omppass,
         displayName: "OMP Pass",
@@ -20,7 +33,7 @@ public enum OMPPassProviderDescriptor {
         confetti: [0xF97316, 0xFAFAFA, 0x0D0D0D],
         noDataMessage: "No cost history data.",
         environmentKey: "STENCIL_API_KEY",
-        missingCredentialMessage: { _ in UsageFormatter.localized("Check your API key in Settings.") },
+        missingCredentialMessage: { _ in UsageFormatter.localized(Self.setupMessage) },
         tokenAccountSupport: TokenAccountSupport(
             title: "API keys",
             subtitle: "Store multiple OMP Pass API keys.",
@@ -42,9 +55,7 @@ public enum OMPPassProviderDescriptor {
         apiKeyField: .init(
             id: "omppass-api-key",
             title: "API key",
-            subtitle: "Stored in the CodexBar config file.",
+            subtitle: Self.setupMessage,
             action: ("omppass-api-keys", "API keys", "https://cloud.stencil.so/")),
-        showsAPIDetail: true,
-        availability: .configuredKeyOrAccount,
         observesTokenAccounts: true)
 }

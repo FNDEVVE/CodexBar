@@ -2613,6 +2613,7 @@
 "OMP Pass returned an unrecognized response. Update CodexBar and try again." = "OMP Pass returned an unrecognized response. Update CodexBar and try again.";
 "Store multiple OMP Pass API keys." = "Store multiple OMP Pass API keys.";
 "No active OMP Pass on this account." = "No active OMP Pass on this account.";
+"Add an API key, or sign in to Stencil in omp." = "Add an API key, or sign in to Stencil in omp.";
 
 /* Provider setup guidance. */
 "Authorize GitHub's device code to save a Copilot token account." = "Authorize GitHub's device code to save a Copilot token account.";

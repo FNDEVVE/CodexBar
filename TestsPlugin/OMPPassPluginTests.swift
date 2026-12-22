@@ -196,6 +196,74 @@ struct OMPPassPluginTests {
         }
     }
 
+    @Test(arguments: BundledPluginTestSupport.engines)
+    func `omp reports map like the endpoint and share its false zero handling`(
+        engine: ProviderPluginEngineKind) async throws
+    {
+        let directory = Self.temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        let usage = try await Self.report(
+            engine, Self.ompReport(weekly: "1.0158", resetsAt: "1800300000000"), storage: directory, now: now)
+        #expect(usage.primary?.usedPercent == 42)
+        #expect(usage.primary?.resetsAt == nil)
+        #expect(usage.secondary?.usedPercent == 100)
+        #expect(usage.secondary?.resetsAt == Date(timeIntervalSince1970: 1_800_300_000))
+        #expect(usage.identity?.loginMethod == "Core")
+        #expect(usage.identity?.accountEmail == nil)
+        #expect(usage.detailRow(label: "Limit Reset Credits")?.value == "1")
+
+        let falseZero = try await Self.report(
+            engine, Self.ompReport(weekly: "0", resetsAt: "null"), storage: directory, now: now)
+        #expect(falseZero.secondary?.usedPercent == 100)
+    }
+
+    @Test(arguments: BundledPluginTestSupport.engines)
+    func `omp reports without usage explain what to do`(engine: ProviderPluginEngineKind) async {
+        let cases: [(String, ProviderFetchClassifiedError.Kind)] = [
+            (#"{"reports":[],"accountsWithoutUsage":[]}"#, .missingCredential),
+            (#"{"reports":[],"accountsWithoutUsage":[{"email":"private-marker"}]}"#, .providerUnavailable),
+            (#"{"reports":[{"provider":"stencil","limits":"private-marker"}]}"#, .parseFailure),
+            ("private-marker", .parseFailure),
+        ]
+        for (body, kind) in cases {
+            await #expect {
+                try await Self.report(engine, body)
+            } throws: { error in
+                (error as? ProviderFetchClassifiedError)?.kind == kind &&
+                    !error.localizedDescription.contains("private-marker")
+            }
+        }
+    }
+
+    private static func ompReport(weekly: String, resetsAt: String) -> String {
+        #"""
+        {"reports":[{"provider":"stencil","limits":[
+          {"id":"stencil:5h","window":{"id":"5h"},"amount":{"usedFraction":0.42}},
+          {"id":"stencil:7d","window":{"id":"7d","resetsAt":\#(resetsAt)},"amount":{"usedFraction":\#(weekly)}}],
+          "resetCredits":{"availableCount":1},
+          "metadata":{"workspaceId":"wrk_fixture","subscriptionPlan":"Core","planStatus":"active",
+            "email":"private@example.invalid"}}],"accountsWithoutUsage":[]}
+        """#
+    }
+
+    /// An omp report must never cause a request.
+    private static func report(
+        _ engine: ProviderPluginEngineKind,
+        _ body: String,
+        storage: URL? = nil,
+        now: Date = Date()) async throws -> UsageSnapshot
+    {
+        let directory = storage ?? Self.temporaryDirectory()
+        defer { if storage == nil { try? FileManager.default.removeItem(at: directory) } }
+        let runtime = try BundledPluginTestSupport.runtime(
+            "omppass", engine: engine, transport: ProviderHTTPTransportHandler { _ in
+                Issue.record("Unexpected request")
+                throw URLError(.badURL)
+            }, storageDirectory: directory)
+        return try await runtime.fetchUsage(settings: ["OMP_USAGE": body], now: now)
+    }
+
     private static func weekly(
         used: String,
         resetsAt: String,

@@ -9,24 +9,15 @@ defineProvider({
   id: "omppass",
   name: "OMP Pass",
   endpoints: ["https://cloud.stencil.so"],
-  auth: { type: "bearer", secret: "STENCIL_API_KEY" },
   settings: [
     { key: "STENCIL_API_KEY", title: "API key", type: "secure" },
     { key: "MESSAGES", title: "OMP Pass", type: "plain" },
+    { key: "OMP_USAGE", title: "omp usage report", type: "plain" },
   ],
   capabilities: ["http-status", "persistent-storage"],
   async fetchUsage(ctx) {
     const messages = JSON.parse(ctx.settings.get("MESSAGES") || "{}");
     const message = (key) => messages[key] || key;
-    const response = await ctx.http.get("https://cloud.stencil.so/v1/usage");
-    if (response.status === 401) throw ctx.fail.authenticationExpired(message("Check your API key in Settings."));
-    if (response.status === 403) throw ctx.fail.permissionDenied(message("Check your API key in Settings."));
-    if (response.status === 429)
-      throw ctx.fail.rateLimited(message("OMP Pass is rate limiting requests. Try again later."));
-    if (response.status >= 500)
-      throw ctx.fail.providerUnavailable(message("OMP Pass request failed. Try refreshing later."));
-    if (response.status !== 200) throw ctx.fail.apiFailure(message("OMP Pass request failed. Try refreshing later."));
-
     const fail = () => {
       throw ctx.fail.parseFailure(
         message("OMP Pass returned an unrecognized response. Update CodexBar and try again."),
@@ -40,14 +31,64 @@ defineProvider({
       return value > 0 ? new Date(value * 1000) : undefined;
     };
 
-    let parsed;
-    try {
-      parsed = JSON.parse(response.bodyText);
-    } catch (error) {
-      void error;
-      return fail();
-    }
-    const body = object(parsed);
+    const parse = (text) => {
+      let parsed;
+      try {
+        parsed = JSON.parse(text);
+      } catch (error) {
+        void error;
+        return fail();
+      }
+      return object(parsed);
+    };
+
+    const cloud = async () => {
+      const response = await ctx.http.get("https://cloud.stencil.so/v1/usage", {
+        headers: { Authorization: `Bearer ${ctx.settings.getSecret("STENCIL_API_KEY")}` },
+      });
+      if (response.status === 401) throw ctx.fail.authenticationExpired(message("Check your API key in Settings."));
+      if (response.status === 403) throw ctx.fail.permissionDenied(message("Check your API key in Settings."));
+      if (response.status === 429)
+        throw ctx.fail.rateLimited(message("OMP Pass is rate limiting requests. Try again later."));
+      if (response.status >= 500)
+        throw ctx.fail.providerUnavailable(message("OMP Pass request failed. Try refreshing later."));
+      if (response.status !== 200) throw ctx.fail.apiFailure(message("OMP Pass request failed. Try refreshing later."));
+      return parse(response.bodyText);
+    };
+    // `omp usage --provider stencil --json` reports the same response, normalized. Convert it back.
+    const omp = (text) => {
+      const { reports, accountsWithoutUsage } = parse(text);
+      if (!Array.isArray(reports)) return fail();
+      const found = reports.find((entry) => object(entry).provider === "stencil");
+      if (!found) {
+        throw Array.isArray(accountsWithoutUsage) && accountsWithoutUsage.length > 0
+          ? ctx.fail.providerUnavailable(message("OMP Pass request failed. Try refreshing later."))
+          : ctx.fail.missingCredential(message("Add an API key, or sign in to Stencil in omp."));
+      }
+      const report = object(found);
+      const metadata = object(_nullishCoalesce(report.metadata, () => ({})));
+      const windows = {};
+      if (!Array.isArray(report.limits)) return fail();
+      for (const entry of report.limits) {
+        const limit = object(entry);
+        const name = { "stencil:5h": "rolling5h", "stencil:7d": "weekly7d" }[String(limit.id)];
+        if (!name) continue;
+        const { resetsAt } = object(limit.window);
+        windows[name] = {
+          usedFraction: object(limit.amount).usedFraction,
+          resetsAt: typeof resetsAt === "number" ? resetsAt / 1000 : resetsAt,
+        };
+      }
+      return {
+        workspaceId: metadata.workspaceId,
+        // omp describes an unmetered account only with a note.
+        plan: { status: metadata.planStatus, name: metadata.subscriptionPlan, exempt: Array.isArray(report.notes) },
+        windows,
+        resets: { available: object(_nullishCoalesce(report.resetCredits, () => ({}))).availableCount },
+      };
+    };
+    const report = ctx.settings.get("OMP_USAGE");
+    const body = report ? omp(report) : await cloud();
     const plan = object(body.plan);
     if (plan.status === "none") throw ctx.fail.apiFailure(message("No active OMP Pass on this account."));
 

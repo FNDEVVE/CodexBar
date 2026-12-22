@@ -2580,6 +2580,7 @@
 "OMP Pass returned an unrecognized response. Update CodexBar and try again." = "OMP Pass 傳回了無法辨識的回應。請更新 CodexBar 後再試。";
 "Store multiple OMP Pass API keys." = "保存多個 OMP Pass API 密鑰。";
 "No active OMP Pass on this account." = "此帳號沒有有效的 OMP Pass。";
+"Add an API key, or sign in to Stencil in omp." = "新增 API 金鑰，或在 omp 中登入 Stencil。";
 
 /* Provider setup guidance. */
 "Authorize GitHub's device code to save a Copilot token account." = "授權 GitHub 裝置代碼以儲存 Copilot 權杖帳號。";

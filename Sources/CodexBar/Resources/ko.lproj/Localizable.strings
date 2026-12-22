@@ -2572,6 +2572,7 @@
 "OMP Pass returned an unrecognized response. Update CodexBar and try again." = "OMP Pass가 알 수 없는 응답을 반환했습니다. CodexBar를 업데이트하고 다시 시도하세요.";
 "Store multiple OMP Pass API keys." = "여러 OMP Pass API 키를 저장합니다.";
 "No active OMP Pass on this account." = "이 계정에 활성 OMP Pass가 없습니다.";
+"Add an API key, or sign in to Stencil in omp." = "API 키를 추가하거나 omp에서 Stencil에 로그인하세요.";
 
 /* Provider setup guidance. */
 "Authorize GitHub's device code to save a Copilot token account." = "GitHub 기기 코드를 승인하여 Copilot 토큰 계정을 저장하세요.";

@@ -221,6 +221,7 @@ struct ProviderCredentialCharacterizationTests {
             (.huggingface, "CODEXBAR_HUGGINGFACE_API_KEY"),
             (.doubao, "ARK_API_KEY"),
             (.clinepass, "CLINE_API_KEY"),
+            (.omppass, "STENCIL_API_KEY"),
         ]
         let cookieProviders: [UsageProvider] = [
             .claude, .cursor, .opencode, .opencodego, .factory, .minimax, .manus,
@@ -303,6 +304,7 @@ struct ProviderCredentialCharacterizationTests {
             (.ibmbob, "BOBSHELL_API_KEY"),
             (.huggingface, "CODEXBAR_HUGGINGFACE_API_KEY"),
             (.clinepass, "CLINE_API_KEY"),
+            (.omppass, "STENCIL_API_KEY"),
         ]
         let account = ProviderTokenAccount(
             id: UUID(), label: "fixture", token: "account-token", addedAt: 0, lastUsed: nil)

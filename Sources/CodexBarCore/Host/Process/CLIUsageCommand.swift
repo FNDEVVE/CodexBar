@@ -4,6 +4,36 @@ import Foundation
 enum CLIUsageCommand {
     static let timeout: TimeInterval = 90
 
+    /// Finds an installed CLI. Tests only see programs inside their own synthetic home.
+    static func resolve(
+        name: String,
+        overrideKey: String,
+        environment: [String: String],
+        extraPaths: [String] = []) -> String?
+    {
+        let home = environment["HOME"] ?? NSHomeDirectory()
+        if TestProcessSafety.isRunning || environment[ProviderSessionStoreFile.isolationEnvironmentKey] == "1" {
+            // Tests must never discover an installed CLI through the ambient login shell.
+            guard home != NSHomeDirectory(), home.hasPrefix("/"), home != "/" else { return nil }
+            let paths = (environment["PATH"] ?? "").split(separator: ":").map(String.init)
+            return BinaryLocator.find(
+                name,
+                in: paths.filter { $0 == home || $0.hasPrefix(home + "/") },
+                fileManager: .default)
+        }
+        return BinaryLocator.resolveBinary(
+            name: name,
+            overrideKey: overrideKey,
+            env: environment,
+            loginPATH: LoginShellPathCache.shared.current,
+            commandV: ShellCommandLocator.commandV,
+            aliasResolver: ShellCommandLocator.resolveAlias,
+            wellKnownPaths: ["\(home)/.local/bin/\(name)", "/opt/homebrew/bin/\(name)", "/usr/local/bin/\(name)"]
+                + extraPaths,
+            fileManager: .default,
+            home: home)
+    }
+
     static func run(
         binary: String?,
         arguments: [String],

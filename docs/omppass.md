@@ -1,9 +1,9 @@
 ---
-summary: "OMP Pass API-key setup, multiple accounts, and five-hour and weekly limits."
+summary: "OMP Pass setup through omp or API keys, multiple accounts, and five-hour and weekly limits."
 provider_id: omppass
 provider_name: OMP Pass
-provider_source: API key for the pass's five-hour and weekly limits, plan renewal, and limit reset credits.
-plugin_scope: Fixed-origin bearer GET for rolling five-hour and weekly fractions, plan, and reset credits, on both engines.
+provider_source: Signed-in omp CLI, or API keys for one or more accounts, for five-hour and weekly limits and limit reset credits.
+plugin_scope: Fixed-origin bearer GET or a native omp CLI report for rolling five-hour and weekly fractions, plan, and reset credits, on both engines.
 read_when:
   - Configuring OMP Pass usage tracking
   - Debugging Stencil Cloud usage responses
@@ -11,17 +11,39 @@ read_when:
 
 # OMP Pass
 
-[OMP Pass](https://pass.omp.sh/) is the Stencil Cloud subscription used by the oh-my-pi coding agent. Create a
-personal `sk-omp-…` key at [cloud.stencil.so](https://cloud.stencil.so/), then enable OMP Pass in Settings → Providers
-and save the key, or use the CLI:
+[OMP Pass](https://pass.omp.sh/) is the Stencil Cloud subscription used by the oh-my-pi coding agent. The provider is
+disabled by default; enable it in Settings → Providers.
+
+## omp login
+
+Without an API key, CodexBar runs the installed omp, so signing in to Stencil there (`/login stencil`) is the only
+setup:
+
+```bash
+omp usage --provider stencil --json --no-extensions
+```
+
+omp handles authorization, token renewal and the request. CodexBar never reads omp's or Tern's saved sign-in. The CLI
+runs with closed stdin, a private working directory, a 90-second timeout and a 1 MiB output limit. omp can return a
+report it cached a few minutes earlier, and does not include the renewal date. With several Stencil logins in omp,
+CodexBar shows the first one it reports. omp keeps its credential key in the Keychain; if macOS asks for access, answer
+the prompt by running the command in a terminal.
+
+CodexBar looks for `omp` on the login shell's `PATH`, in the usual install locations and in Tern's bundled copy.
+`OMP_CLI_PATH` selects a specific executable.
+
+## API key
+
+Create a personal `sk-omp-…` key at [cloud.stencil.so](https://cloud.stencil.so/) and save it in Settings → Providers →
+OMP Pass, or use the CLI:
 
 ```bash
 printf '%s' "$STENCIL_API_KEY" | codexbar config set-api-key --provider omppass --stdin
 codexbar usage --provider omppass
 ```
 
-`STENCIL_API_KEY` is the same variable omp reads. The provider is disabled by default. CodexBar does not read omp's or
-Tern's saved sign-in: omp encrypts it with a Keychain-held key, and both apps rotate their own refresh tokens.
+`STENCIL_API_KEY` is the same variable omp reads. A configured key always selects its own account: if it fails, CodexBar
+does not fall back to the omp login. The source modes `api` and `cli` force one path.
 
 ## Multiple accounts
 
@@ -30,7 +52,7 @@ API key and `STENCIL_API_KEY` for that fetch.
 
 ## Usage
 
-Each refresh makes one read-only bearer-authenticated request:
+With an API key, each refresh makes one read-only bearer-authenticated request. omp reads the same endpoint:
 
 ```text
 GET https://cloud.stencil.so/v1/usage
